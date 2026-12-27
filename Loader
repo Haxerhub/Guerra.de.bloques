@@ -1,0 +1,544 @@
+local Players = game:GetService("Players")
+local Teams = game:GetService("Teams")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local plr = Players.LocalPlayer
+
+local DEV, DISCORD = "fxzle", "discord.gg/Sy4ksmG3J"
+
+local ok, WindUI = pcall(function()
+	return loadstring(game:HttpGet("https://raw.githubusercontent.com/nexvyrr/interface/refs/heads/main/xyr.lua"))()
+end)
+if not ok or not WindUI then return end
+
+local Env = (type(getgenv) == "function" and type(getgenv()) == "table") and getgenv() or _G
+if type(Env.MenuUniversal_Cleanup) == "function" then
+	pcall(Env.MenuUniversal_Cleanup)
+end
+
+local bgIds = {
+	"rbxassetid://91058594739169", "rbxassetid://83296191282520", "rbxassetid://10039618734",
+	"rbxassetid://140145334415261", "rbxassetid://70585772187354", "rbxassetid://139321042825616",
+	"rbxassetid://116890020704841", "rbxassetid://126519267203224", "rbxassetid://73290556702979",
+	"rbxassetid://96891397688508", "rbxassetid://118430925194305", "rbxassetid://72861082408515",
+	"rbxassetid://111960353660490", "rbxassetid://117506604414812", "rbxassetid://100339467909522",
+	"rbxassetid://121717047689997", "rbxassetid://71163865544493", "rbxassetid://73539294944417",
+	"rbxassetid://133958847318346"
+}
+
+local bgOrder, bgMap, bgSet = {}, {}, {}
+for i, id in ipairs(bgIds) do
+	local k = "Background " .. i
+	bgOrder[i], bgMap[k], bgSet[id] = k, id, true
+end
+
+local Window = WindUI:CreateWindow({
+	Title = "guerra de bloques",
+	Icon = "sparkles",
+	Author = "by " .. DEV,
+	Folder = "guerra de bloques",
+	Theme = "Dark",
+	Background = bgMap["Background 1"],
+	BackgroundImageTransparency = 0.45
+})
+
+local function copy(v)
+	if typeof(setclipboard) == "function" then
+		pcall(function() setclipboard(tostring(v)) end)
+	end
+end
+
+local curBg = bgMap["Background 1"]
+local function setBg(id)
+	if type(id) ~= "string" or id == "" then return end
+	local prev = curBg
+	curBg = id
+	pcall(function()
+		if Window and Window.SetBackground then
+			Window:SetBackground(id)
+		end
+	end)
+	local roots = { plr:FindFirstChildOfClass("PlayerGui") }
+	pcall(function() table.insert(roots, game:GetService("CoreGui")) end)
+	if typeof(gethui) == "function" then
+		pcall(function()
+			local h = gethui()
+			if h then table.insert(roots, h) end
+		end)
+	end
+	for _, r in ipairs(roots) do
+		if r then
+			pcall(function()
+				for _, d in ipairs(r:GetDescendants()) do
+					if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and (d.Image == prev or bgSet[d.Image]) then
+						d.Image = id
+					end
+				end
+			end)
+		end
+	end
+end
+
+-- AIMBOT
+
+local TEAM_COLORS = {
+	Blues = Color3.fromRGB(0, 120, 255),
+	Reds = Color3.fromRGB(255, 50, 50)
+}
+
+local AimConfig = {
+	Enabled = false,
+	WallCheck = true,
+	ShowFOV = false,
+	FOV = 220,
+	Smoothness = 0.25,
+	TargetPart = "Head",
+	TeamCheck = true
+}
+
+local ESPConfig = {
+	Enabled = false,
+	WallCheck = false,
+	ShowNames = false,
+	ShowDistance = false
+}
+
+local AimRunning = true
+local FOVGui, FOVCircle
+local ESPObjects = {}
+
+local RayParams = RaycastParams.new()
+RayParams.FilterType = Enum.RaycastFilterType.Exclude
+RayParams.IgnoreWater = true
+
+local function getBluesTeam()
+	return Teams:FindFirstChild("Blues")
+end
+
+local function getRedsTeam()
+	return Teams:FindFirstChild("Reds")
+end
+
+local function getEnemyTeamName()
+	local myTeam = plr.Team
+	if not myTeam then return nil end
+
+	local blues = getBluesTeam()
+	local reds = getRedsTeam()
+
+	if blues and myTeam == blues then
+		return "Reds"
+	elseif reds and myTeam == reds then
+		return "Blues"
+	end
+	return nil
+end
+
+local function isEnemyPlayer(targetPlr, forceTeamCheck)
+	if not targetPlr or targetPlr == plr then return false end
+	local checkTeam = (forceTeamCheck ~= nil) and forceTeamCheck or AimConfig.TeamCheck
+	if not checkTeam then return true end
+
+	local enemyTeamName = getEnemyTeamName()
+	if not enemyTeamName then return false end
+
+	return targetPlr.Team and targetPlr.Team.Name == enemyTeamName
+end
+
+local function getTeamColor(targetPlr)
+	if targetPlr and targetPlr.Team and TEAM_COLORS[targetPlr.Team.Name] then
+		return TEAM_COLORS[targetPlr.Team.Name]
+	end
+	return Color3.fromRGB(255, 255, 255)
+end
+
+local function isVisible(origin, part, character)
+	local filter = {}
+	if plr.Character then table.insert(filter, plr.Character) end
+	local camera = Workspace.CurrentCamera
+	if camera then table.insert(filter, camera) end
+	RayParams.FilterDescendantsInstances = filter
+
+	local delta = part.Position - origin
+	local hit = Workspace:Raycast(origin, delta, RayParams)
+	return (not hit) or (character and hit.Instance and hit.Instance:IsDescendantOf(character))
+end
+
+local function getClosestAimTarget()
+	local camera = Workspace.CurrentCamera
+	if not camera then return nil end
+
+	local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+	local origin = camera.CFrame.Position
+	local bestDist = AimConfig.FOV
+	local bestPart = nil
+
+	for _, targetPlr in ipairs(Players:GetPlayers()) do
+		if isEnemyPlayer(targetPlr, AimConfig.TeamCheck) then
+			local char = targetPlr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local part = char and (char:FindFirstChild(AimConfig.TargetPart) or char:FindFirstChild("Head"))
+
+			if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+				local screenPos, onScreen = camera:WorldToViewportPoint(part.Position)
+				if onScreen and screenPos.Z > 0 then
+					local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+					if dist <= bestDist then
+						if not AimConfig.WallCheck or isVisible(origin, part, char) then
+							bestDist = dist
+							bestPart = part
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return bestPart
+end
+
+local function updateFOVCircle()
+	if not (AimConfig.Enabled and AimConfig.ShowFOV) then
+		if FOVCircle then FOVCircle.Visible = false end
+		return
+	end
+
+	local camera = Workspace.CurrentCamera
+	if not camera then return end
+
+	if not (FOVGui and FOVGui.Parent) then
+		local playerGui = plr:FindFirstChildOfClass("PlayerGui")
+		if not playerGui then return end
+
+		FOVGui = Instance.new("ScreenGui")
+		FOVGui.Name = "AimbotFOVGui"
+		FOVGui.IgnoreGuiInset = true
+		FOVGui.ResetOnSpawn = false
+		FOVGui.DisplayOrder = 999
+		FOVGui.Parent = playerGui
+
+		FOVCircle = Instance.new("Frame")
+		FOVCircle.BackgroundTransparency = 1
+		FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+		FOVCircle.Parent = FOVGui
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(1, 0)
+		corner.Parent = FOVCircle
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = 1.5
+		stroke.Color = Color3.fromRGB(255, 215, 0)
+		stroke.Transparency = 0.25
+		stroke.Parent = FOVCircle
+	end
+
+	local radius = math.clamp(AimConfig.FOV, 10, camera.ViewportSize.X)
+	FOVCircle.Size = UDim2.fromOffset(radius * 2, radius * 2)
+	FOVCircle.Position = UDim2.fromOffset(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+	FOVCircle.Visible = true
+end
+
+local function destroyFOV()
+	if FOVGui then
+		FOVGui:Destroy()
+		FOVGui = nil
+		FOVCircle = nil
+	end
+end
+
+local function clearESPForPlayer(targetPlr)
+	local entry = ESPObjects[targetPlr]
+	if entry then
+		if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
+		if entry.Billboard then pcall(function() entry.Billboard:Destroy() end) end
+		ESPObjects[targetPlr] = nil
+	end
+end
+
+local function clearAllESP()
+	for targetPlr in pairs(ESPObjects) do
+		clearESPForPlayer(targetPlr)
+	end
+end
+
+local function ensureESP(targetPlr, char)
+	local entry = ESPObjects[targetPlr]
+	if not entry or entry.Char ~= char then
+		clearESPForPlayer(targetPlr)
+
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "FXZLE_ESP_HL"
+		highlight.FillTransparency = 0.55
+		highlight.OutlineTransparency = 0
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.Adornee = char
+		highlight.Parent = char
+
+		local root = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		local billboard
+		local label
+		if root then
+			billboard = Instance.new("BillboardGui")
+			billboard.Name = "FXZLE_ESP_TAG"
+			billboard.Size = UDim2.fromOffset(180, 36)
+			billboard.StudsOffset = Vector3.new(0, 2.4, 0)
+			billboard.AlwaysOnTop = true
+			billboard.Adornee = root
+			billboard.Parent = char
+
+			label = Instance.new("TextLabel")
+			label.Size = UDim2.fromScale(1, 1)
+			label.BackgroundTransparency = 1
+			label.TextScaled = false
+			label.TextSize = 13
+			label.Font = Enum.Font.GothamBold
+			label.TextStrokeTransparency = 0.25
+			label.Text = targetPlr.DisplayName
+			label.Parent = billboard
+		end
+
+		entry = {
+			Char = char,
+			Highlight = highlight,
+			Billboard = billboard,
+			Label = label
+		}
+		ESPObjects[targetPlr] = entry
+	end
+
+	return entry
+end
+
+local function updateESP()
+	if not ESPConfig.Enabled then
+		clearAllESP()
+		return
+	end
+
+	local camera = Workspace.CurrentCamera
+	local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+
+	for targetPlr in pairs(ESPObjects) do
+		if not targetPlr.Parent then
+			clearESPForPlayer(targetPlr)
+		end
+	end
+
+	for _, targetPlr in ipairs(Players:GetPlayers()) do
+		local char = targetPlr.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local checkPart = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head"))
+
+		local shouldShow = isEnemyPlayer(targetPlr, true) and hum and hum.Health > 0 and checkPart ~= nil
+
+		if shouldShow and ESPConfig.WallCheck and camera then
+			shouldShow = isVisible(camera.CFrame.Position, checkPart, char)
+		end
+
+		if not shouldShow then
+			clearESPForPlayer(targetPlr)
+		else
+			local entry = ensureESP(targetPlr, char)
+			local teamColor = getTeamColor(targetPlr)
+
+			if entry.Highlight then
+				entry.Highlight.FillColor = teamColor
+				entry.Highlight.OutlineColor = teamColor
+				entry.Highlight.DepthMode = ESPConfig.WallCheck
+					and Enum.HighlightDepthMode.Occluded
+					or Enum.HighlightDepthMode.AlwaysOnTop
+				entry.Highlight.Enabled = true
+			end
+
+			if entry.Billboard and entry.Label then
+				entry.Billboard.Enabled = true
+				entry.Label.TextColor3 = teamColor
+
+				local parts = {}
+				if ESPConfig.ShowNames then
+					table.insert(parts, targetPlr.DisplayName)
+				end
+				if ESPConfig.ShowDistance and myRoot and checkPart then
+					local dist = math.floor((myRoot.Position - checkPart.Position).Magnitude)
+					table.insert(parts, dist .. "m")
+				end
+				entry.Label.Text = (#parts > 0) and table.concat(parts, " | ") or ""
+			end
+		end
+	end
+end
+
+for _, targetPlr in ipairs(Players:GetPlayers()) do
+	if targetPlr ~= plr then
+		targetPlr.CharacterRemoving:Connect(function()
+			clearESPForPlayer(targetPlr)
+		end)
+	end
+end
+Players.PlayerRemoving:Connect(clearESPForPlayer)
+
+local renderConn = RunService.RenderStepped:Connect(function()
+	if not AimRunning then return end
+	updateFOVCircle()
+	updateESP()
+
+	if AimConfig.Enabled then
+		local camera = Workspace.CurrentCamera
+		local targetPart = getClosestAimTarget()
+		if camera and targetPart then
+			local currentCF = camera.CFrame
+			local targetCF = CFrame.lookAt(currentCF.Position, targetPart.Position)
+			local alpha = math.clamp(AimConfig.Smoothness, 0.05, 1)
+			camera.CFrame = currentCF:Lerp(targetCF, alpha)
+		end
+	end
+end)
+
+-- PESTAÑAS
+
+local Main = Window:Tab({ Title = "Main", Icon = "crosshair" })
+Main:Section({ Title = "Status" })
+Main:Paragraph({
+	Title = "Teams Detection",
+	Desc = "Blues (Azul) <-> Reds (Rojo)"
+})
+
+local Combat = Window:Tab({ Title = "Combat", Icon = "swords" })
+
+Combat:Section({ Title = "Aimbot" })
+Combat:Toggle({
+	Title = "Aimbot",
+	Desc = "Apunta automáticamente al equipo contrario (Blues / Reds)",
+	Value = AimConfig.Enabled,
+	Callback = function(v)
+		AimConfig.Enabled = v
+		updateFOVCircle()
+	end
+})
+Combat:Toggle({
+	Title = "Team Check (Blues / Reds)",
+	Desc = "Solo dispara a Reds si eres Blues y a Blues si eres Reds",
+	Value = AimConfig.TeamCheck,
+	Callback = function(v)
+		AimConfig.TeamCheck = v
+	end
+})
+Combat:Toggle({
+	Title = "Wall Check",
+	Desc = "Ignora objetivos detrás de paredes",
+	Value = AimConfig.WallCheck,
+	Callback = function(v)
+		AimConfig.WallCheck = v
+	end
+})
+
+Combat:Section({ Title = "FOV & Smoothing" })
+Combat:Toggle({
+	Title = "Show FOV",
+	Desc = "Muestra el círculo del FOV en pantalla",
+	Value = AimConfig.ShowFOV,
+	Callback = function(v)
+		AimConfig.ShowFOV = v
+		updateFOVCircle()
+	end
+})
+Combat:Slider({
+	Title = "FOV Size",
+	Desc = "Radio del FOV en píxeles",
+	Step = 5,
+	Value = { Min = 20, Max = 800, Default = AimConfig.FOV },
+	Callback = function(v)
+		local val = type(v) == "table" and (v.Value or v[1]) or v
+		AimConfig.FOV = tonumber(val) or AimConfig.FOV
+		updateFOVCircle()
+	end
+})
+Combat:Slider({
+	Title = "Smoothness",
+	Desc = "Suavidad del giro (0.05 suave, 1.0 instantáneo)",
+	Step = 0.05,
+	Value = { Min = 0.05, Max = 1, Default = AimConfig.Smoothness },
+	Callback = function(v)
+		local val = type(v) == "table" and (v.Value or v[1]) or v
+		AimConfig.Smoothness = tonumber(val) or AimConfig.Smoothness
+	end
+})
+Combat:Dropdown({
+	Title = "Target Part",
+	Values = { "Head", "HumanoidRootPart", "Torso", "UpperTorso", "LowerTorso" },
+	Value = AimConfig.TargetPart,
+	Callback = function(o)
+		AimConfig.TargetPart = type(o) == "table" and (o.Title or o.Value or o[1]) or o
+	end
+})
+
+Combat:Section({ Title = "ESP" })
+Combat:Toggle({
+	Title = "ESP Enemies",
+	Desc = "Muestra solo al equipo contrario (Blues azul / Reds rojo)",
+	Value = ESPConfig.Enabled,
+	Callback = function(v)
+		ESPConfig.Enabled = v
+		updateESP()
+	end
+})
+Combat:Toggle({
+	Title = "ESP Wall Check",
+	Desc = "Oculta enemigos del ESP si están detrás de una pared",
+	Value = ESPConfig.WallCheck,
+	Callback = function(v)
+		ESPConfig.WallCheck = v
+		updateESP()
+	end
+})
+Combat:Toggle({
+	Title = "ESP Names",
+	Desc = "Muestra el nombre del enemigo",
+	Value = ESPConfig.ShowNames,
+	Callback = function(v)
+		ESPConfig.ShowNames = v
+		updateESP()
+	end
+})
+Combat:Toggle({
+	Title = "ESP Distance",
+	Desc = "Muestra la distancia en metros",
+	Value = ESPConfig.ShowDistance,
+	Callback = function(v)
+		ESPConfig.ShowDistance = v
+		updateESP()
+	end
+})
+
+local Custom = Window:Tab({ Title = "Customization", Icon = "image" })
+Custom:Section({ Title = "Background" })
+Custom:Dropdown({
+	Title = "Select background",
+	Values = bgOrder,
+	Value = "Background 1",
+	Callback = function(o)
+		local key = type(o) == "table" and (o.Title or o.Value or o[1]) or o
+		setBg(bgMap[key])
+	end
+})
+
+local Info = Window:Tab({ Title = "Info", Icon = "info" })
+Info:Section({ Title = "Developer" })
+Info:Button({ Title = "Dev", Desc = DEV, Callback = function() copy(DEV) end })
+Info:Section({ Title = "Community" })
+Info:Button({ Title = "Discord", Desc = DISCORD, Callback = function() copy(DISCORD) end })
+
+Env.MenuUniversal_Cleanup = function()
+	AimRunning = false
+	AimConfig.Enabled = false
+	ESPConfig.Enabled = false
+	if renderConn then
+		pcall(function() renderConn:Disconnect() end)
+	end
+	clearAllESP()
+	destroyFOV()
+	Env.MenuUniversal_Cleanup = nil
+end
+
+pcall(function() Combat:Select() end)
